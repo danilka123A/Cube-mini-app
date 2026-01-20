@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Cube Shift Tracker</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+
+<style>
+body { 
+  font-family: Arial; 
+  background:#0f172a; 
+  color:white; 
+  text-align:center; 
+  margin:0;
+}
+
+.container { padding:20px; }
+
+button { 
+  padding:12px 16px; 
+  margin:8px; 
+  border:none; 
+  border-radius:12px; 
+  font-size:16px; 
+  transition: all 0.3s ease;
+}
+
+.start { background:#22c55e; color:white; }
+.start:hover { transform: scale(1.05); box-shadow: 0 0 15px #22c55e; }
+
+.stop { background:#ef4444; color:white; }
+.stop:hover { transform: scale(1.05); box-shadow: 0 0 15px #ef4444; }
+
+.excel { background:#2563eb; color:white; }
+.excel:hover { transform: scale(1.05); box-shadow: 0 0 15px #2563eb; }
+
+.box { 
+  background:#111827; 
+  padding:15px; 
+  border-radius:14px; 
+  margin:10px 0;
+  animation: fadeIn 0.6s ease;
+}
+
+/* Анимация появления */
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Пульсирующий таймер */
+#timer {
+  font-size: 36px;
+  animation: pulse 1.2s infinite;
+}
+
+@keyframes pulse {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.05); }
+  100% { transform: scale(1); }
+}
+
+.status {
+  padding:6px;
+  border-radius:8px;
+  margin-top:6px;
+}
+
+.work { background:#065f46; }
+.off { background:#7f1d1d; }
+
+.small { font-size:12px; opacity:0.7; }
+</style>
+</head>
+
+<body>
+<div class="container">
+<h2>🏭 Cube Shift Tracker</h2>
+
+<div class="box">
+<b id="shiftName">Определение смены...</b><br>
+Ставка: <b>160 / час</b>
+<div id="status" class="status off">Статус: не работает</div>
+</div>
+
+<div class="box">
+Таймер смены:<br>
+<h2 id="timer">00:00:00</h2>
+</div>
+
+<button class="start" onclick="startShift()">▶️ Начать смену</button>
+<button class="stop" onclick="endShift()">⏹️ Завершить смену</button>
+<button class="excel" onclick="exportExcel()">📊 Скачать Excel</button>
+
+<div class="box">
+<h3>📊 Итог за месяц</h3>
+<div id="monthSummary">Заверши хотя бы одну смену</div>
+</div>
+
+<div class="box small">
+Данные хранятся локально в Telegram
+</div>
+</div>
+
+<script>
+Telegram.WebApp.expand();
+
+const RATE = 160;
+let startTime = null;
+let interval = null;
+
+// ===== Определяем смену =====
+function detectShift(){
+    const now = new Date();
+    const h = now.getHours();
+    const m = now.getMinutes();
+    const hm = h*60 + m;
+
+    if (hm >= 360 && hm <= 930) { 
+        return { name: "Первая смена", breakMin: 30 };
+    }
+    else if (hm >= 870 && hm <= 1380) {
+        return { name: "Вторая смена", breakMin: 30 };
+    }
+    else {
+        return { name: "Не рабочее время", breakMin: 0 };
+    }
+}
+
+let shift = detectShift();
+document.getElementById("shiftName").innerText = shift.name;
+
+// ===== Старт смены =====
+function startShift(){
+    shift = detectShift();
+    document.getElementById("shiftName").innerText = shift.name;
+
+    if (shift.name === "Не рабочее время"){
+        alert("Сейчас не рабочее время смен Cube");
+        return;
+    }
+
+    startTime = Date.now();
+    localStorage.setItem("shiftStart", startTime);
+
+    document.getElementById("status").innerText = "Статус: работает";
+    document.getElementById("status").className = "status work";
+
+    interval = setInterval(updateTimer, 1000);
+}
+
+// ===== Таймер =====
+function updateTimer(){
+    let diff = Math.floor((Date.now() - startTime) / 1000);
+
+    let h = String(Math.floor(diff/3600)).padStart(2,"0");
+    let m = String(Math.floor((diff%3600)/60)).padStart(2,"0");
+    let s = String(diff%60).padStart(2,"0");
+
+    document.getElementById("timer").innerText = `${h}:${m}:${s}`;
+}
+
+// ===== Завершение смены =====
+function endShift(){
+    if (!startTime){
+        alert("Сначала начни смену");
+        return;
+    }
+
+    clearInterval(interval);
+
+    let end = Date.now();
+    let workSec = Math.floor((end - startTime)/1000) - (shift.breakMin * 60);
+    let workHours = (workSec / 3600).toFixed(2);
+    let pay = (workHours * RATE).toFixed(2);
+
+    let log = JSON.parse(localStorage.getItem("cube_log") || "[]");
+
+    let date = new Date().toLocaleString("ru-RU");
+
+    log.push({
+        date: date,
+        shift: shift.name,
+        hours: workHours,
+        pay: pay
+    });
+
+    localStorage.setItem("cube_log", JSON.stringify(log));
+
+    document.getElementById("status").innerText = "Статус: не работает";
+    document.getElementById("status").className = "status off";
+
+    calculateMonth();
+
+    alert(`Смена завершена!\nЧасы: ${workHours}\nЗарплата: ${pay}`);
+
+    startTime = null;
+}
+
+// ===== Итог за месяц =====
+function calculateMonth(){
+    let log = JSON.parse(localStorage.getItem("cube_log") || "[]");
+
+    let now = new Date();
+    let month = now.getMonth();
+    let year = now.getFullYear();
+
+    let totalHours = 0;
+
+    log.forEach(item=>{
+        let d = new Date(item.date);
+        if (d.getMonth() === month && d.getFullYear() === year){
+            totalHours += parseFloat(item.hours);
+        }
+    });
+
+    let totalPay = (totalHours * RATE).toFixed(2);
+
+    document.getElementById("monthSummary").innerHTML =
+      `Часы: <b>${totalHours.toFixed(2)}</b><br>`+
+      `Зарплата: <b>${totalPay}</b>`;
+}
+
+// ===== Экспорт в Excel =====
+function exportExcel(){
+    let log = JSON.parse(localStorage.getItem("cube_log") || "[]");
+
+    if (log.length === 0){
+        alert("Пока нет данных для экспорта");
+        return;
+    }
+
+    let data = [
+      ["Дата", "Смена", "Часы", "Зарплата"]
+    ];
+
+    log.forEach(item=>{
+      data.push([item.date, item.shift, item.hours, item.pay]);
+    });
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(data);
+
+    XLSX.utils.book_append_sheet(wb, ws, "Смены Cube");
+
+    XLSX.writeFile(wb, "cube_shifts.xlsx");
+}
+
+calculateMonth();
+</script>
+</body>
+</html>
